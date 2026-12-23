@@ -18,3 +18,20 @@ Fix:-
 - Added an `istDayBounds(now)` helper outside `createApp` to compute the current IST day's `[startIso, endIso)` UTC bounds.
 - Removed the in-memory `leadsToday` and `counterDay` variables and the counter update block in `POST /api/leads`.
 - Updated `GET /api/stats` to query SQLite directly (`SELECT COUNT(*) AS count FROM leads WHERE created_at >= ? AND created_at < ?`) using `istDayBounds(clock())`.
+
+
+#-------------------------------------------------------------------------------------------------------
+
+## Incident 3: Slow `GET /api/leads` endpoint with a few hundred leads
+
+What Happened:-
+- Reproducing the reported latency on `GET /api/leads` pointed straight to the route handler in `server/app.js`, where the endpoint fetched leads and then looped over every row with `.map()`.
+- Reading the handler showed repeated SQLite queries executed per lead inside that loop.
+
+Root Cause:-
+- An N+1 query pattern in `GET /api/leads`: after running `SELECT * FROM leads WHERE ...`, the `.map()` callback ran `SELECT name FROM users WHERE id = ?` (for owned leads) and `SELECT COUNT(*) AS count FROM notes WHERE lead_id = ?` for every lead.
+- With a few hundred leads, those per-row round trips stacked up into multi-second response times.
+
+Fix:-
+- Replaced the per-row `.map()` queries in `server/app.js` with a single SQL query using `LEFT JOIN users` for `owner_name` and a `LEFT JOIN` to a grouped `notes` subquery (`COALESCE(note_counts.notes_count, 0) AS notes_count`), qualifying `ORDER BY leads.created_at DESC`.
+- Added regression coverage in `test/performance.test.js` seeding 300 leads across assigned, unassigned, and multi-note cases to verify `owner_name`, `notes_count`, ordering, and response time.
