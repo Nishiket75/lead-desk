@@ -51,3 +51,12 @@ What caused it:-
  How I fixed it:-
 - Updated `leadScope(user)` in `server/lib/access.js` so only `admin` gets `{ where: '1 = 1', params: [] }`, while `manager` is restricted to `{ where: 'leads.team = ?', params: [user.team] }` and `member` stays scoped to in-team assigned or unassigned leads.
 - Added a regression test in `test/leads.test.js` verifying `manager` team isolation alongside `member` and `admin` visibility (leaving single-lead `/api/leads/:id` routes scoped as a follow-up hardening note).
+
+#---------------------------------------------------------------------------------------------------------------
+
+## Incident 5: Notes Migration Backfill Failure
+-What happened: Existing notes had missing content (399 rows in `data/lead-desk.db` left unbackfilled after migration).
+
+-Root cause: `server/migrations/003_notes_content.sql` used WHERE content IS NOT NULL after adding content, matching no rows.
+
+-Fix: Updated the migration to WHERE content IS NULL, manually backfilled the 399 rows in `data/lead-desk.db`, and added a node:test regression test (`test/notes.test.js`).
