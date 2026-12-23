@@ -35,3 +35,19 @@ Root Cause:-
 Fix:-
 - Replaced the per-row `.map()` queries in `server/app.js` with a single SQL query using `LEFT JOIN users` for `owner_name` and a `LEFT JOIN` to a grouped `notes` subquery (`COALESCE(note_counts.notes_count, 0) AS notes_count`), qualifying `ORDER BY leads.created_at DESC`.
 - Added regression coverage in `test/performance.test.js` seeding 300 leads across assigned, unassigned, and multi-note cases to verify `owner_name`, `notes_count`, ordering, and response time.
+
+#---------------------------------------------------------------------------------------------------------------
+
+## Incident 4: Sales manager able to see leads from the Accounts team
+
+How I found it:-
+- Checked `GET /api/leads` in `server/app.js`, which delegates row filtering to `leadScope(req.user)` from `server/lib/access.js`.
+- Inspecting `server/lib/access.js` showed the `manager` role grouped directly into the unrestricted `admin` branch.
+
+What caused it:-
+- In `server/lib/access.js`, `leadScope(user)` returned `{ where: '1 = 1', params: [] }` when `user.role === 'admin' || user.role === 'manager'`.
+- That bypassed `user.team` filtering for managers, exposing `accounts` leads to a `sales` manager.
+
+ How I fixed it:-
+- Updated `leadScope(user)` in `server/lib/access.js` so only `admin` gets `{ where: '1 = 1', params: [] }`, while `manager` is restricted to `{ where: 'leads.team = ?', params: [user.team] }` and `member` stays scoped to in-team assigned or unassigned leads.
+- Added a regression test in `test/leads.test.js` verifying `manager` team isolation alongside `member` and `admin` visibility (leaving single-lead `/api/leads/:id` routes scoped as a follow-up hardening note).
