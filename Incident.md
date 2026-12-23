@@ -60,3 +60,12 @@ What caused it:-
 -Root cause: `server/migrations/003_notes_content.sql` used WHERE content IS NOT NULL after adding content, matching no rows.
 
 -Fix: Updated the migration to WHERE content IS NULL, manually backfilled the 399 rows in `data/lead-desk.db`, and added a node:test regression test (`test/notes.test.js`).
+
+#----------------------------------------------------------------------------------------------------------------
+
+## Incident 6: Duplicate leads and thank-you emails
+-What happened: Submitting the enquiry form could cause a lead to appear twice in the list and receive the thank-you message twice.
+
+-Root cause: POST /api/leads in server/app.js accepted submission_id without checking for duplicates or enforcing uniqueness in SQLite, allowing retries or concurrent requests to insert multiple rows.
+
+-Fixes: Added a partial unique index on leads(submission_id) (where submission_id IS NOT NULL) via a new migration under server/migrations/ and updated POST /api/leads in server/app.js to check for an existing submission_id, insert the lead first (handling unique-constraint errors by returning the existing lead), and only send the thank-you email for newly inserted leads.

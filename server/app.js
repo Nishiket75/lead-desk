@@ -42,25 +42,46 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
   });
 
   // Public enquiry form.
-  app.post('/api/leads', async (req, res) => {
+ app.post('/api/leads', async (req, res) => {
     const { name, email, phone, message, team, submission_id } = req.body ?? {};
     if (!name?.trim() || !email?.includes('@') || !message?.trim()) {
       return res.status(400).json({ error: 'Name, a valid email and a message are required' });
     }
     const leadTeam = TEAMS.includes(team) ? team : 'sales';
+    const cleanEmail = email.trim();
+    const cleanSubmissionId =
+      typeof submission_id === 'string' && submission_id.trim() ? submission_id.trim() : null;
+
+    if (cleanSubmissionId) {
+      const existing = db.prepare('SELECT id FROM leads WHERE submission_id = ?').get(cleanSubmissionId);
+      if (existing) {
+        return res.status(200).json({ id: existing.id, deduplicated: true });
+      }
+    }
+
+    let leadId;
+    try {
+      const result = db
+        .prepare(
+          'INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .run(name.trim(), cleanEmail, phone ?? null, message.trim(), leadTeam, cleanSubmissionId);
+      leadId = Number(result.lastInsertRowid);
+    } catch (err) {
+      if (cleanSubmissionId && err?.code === 'SQLITE_CONSTRAINT_UNIQUE') {
+        const existing = db.prepare('SELECT id FROM leads WHERE submission_id = ?').get(cleanSubmissionId);
+        if (existing) return res.status(200).json({ id: existing.id, deduplicated: true });
+      }
+      throw err;
+    }
 
     await mailer.send({
-      to: email,
+      to: cleanEmail,
       subject: 'Thanks for your enquiry',
       body: `Hi ${name.trim()}, thanks for getting in touch. Our ${leadTeam} team will reply shortly.`,
     });
 
-    const result = db
-      .prepare('INSERT INTO leads (name, email, phone, message, team, submission_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(name.trim(), email.trim(), phone ?? null, message.trim(), leadTeam, submission_id ?? null);
-
-
-    res.status(201).json({ id: Number(result.lastInsertRowid) });
+    res.status(201).json({ id: leadId });
   });
 
   app.get('/api/stats', (req, res) => {
